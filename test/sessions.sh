@@ -138,9 +138,33 @@ check "the words in a tool call or message don't count as an interrupt" "🔴�
 check "signals why explains every light" "$(jq '.rows | length' <<<"$("$STATE")")" "$("$CLI" why | grep -c '^   last hook event\|^   no hook events')"
 rm -f "$HOME/.claude/projects/-code-alpha/a1.jsonl"
 
+# Background work: the turn ended (Stop) but Claude Code is still running a
+# command or agent it started in the background. Its registry says "shell".
+put claude a1 done /code/alpha/api 30
+reg $LIVE1 a1 /code/alpha/api shell
+out=$("$PLUGIN")
+check "turn over, background task running → red" "🔴🔴🟢" "$(head -1 <<<"$out")"
+check "  ...shown as background" 1 "$(grep -c 'alpha/api · Claude Code · working… (background)' <<<"$out")"
+check "  ...and explained by signals why" 1 "$("$CLI" why | grep -c 'in the background, so working')"
+reg $LIVE1 a1 /code/alpha/api idle;               check "background task finished → green" "🔴🟢🟢" "$(head -1 <<<"$("$PLUGIN")")"
+# A background agent: Claude Code stays busy after the turn ended.
+reg $LIVE1 a1 /code/alpha/api busy
+out=$("$PLUGIN");                                 check "busy well after the turn ended (background agent) → red" "🔴🔴🟢" "$(head -1 <<<"$out")"
+check "  ...shown as background" 1 "$(grep -c 'alpha/api · Claude Code · working… (background)' <<<"$out")"
+put claude a1 done /code/alpha/api 0;             check "busy just as the turn ends → still green" "🔴🟢🟢" "$(head -1 <<<"$("$PLUGIN")")"
+put claude a1 done /code/alpha/api 30
+reg $LIVE1 a1 /code/alpha/api idle
+put claude a1 waiting /code/alpha/api 0
+reg $LIVE1 a1 /code/alpha/api shell;              check "needs you wins over background" "🟡🔴🟢" "$(head -1 <<<"$("$PLUGIN")")"
+put claude a1 done /code/alpha/api 30
+reg $LIVE1 a1 /code/alpha/api idle
+
 # Claude session started before install shows from the registry
 reg $LIVE2 b2 /code/gamma busy
 out=$("$PLUGIN");                                 check "untracked Claude session shown" 1 "$(grep -c 'gamma · Claude Code · working…' <<<"$out")"
+reg $LIVE2 b2 /code/gamma shell
+out=$("$PLUGIN");                                 check "  ...background too" 1 "$(grep -c 'gamma · Claude Code · working… (background)' <<<"$out")"
+reg $LIVE2 b2 /code/gamma busy
 
 # Two sessions of one agent in the very same folder → session names
 put claude b2 done /code/alpha/api

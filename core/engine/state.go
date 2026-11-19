@@ -116,6 +116,7 @@ func Sessions(now time.Time) State {
 		if r != nil {
 			s.why += fmt.Sprintf(" · Claude registry: %s at %s", r.Status, at(rt))
 		}
+		hookStatus := s.Status
 		if s.Agent == "claude" && (s.Status == "working" || s.Status == "waiting") {
 			if it := interruptedAt(s); it > s.Updated {
 				s.Status, s.Updated, s.Detail = "done", it, "interrupted"
@@ -125,6 +126,21 @@ func Sessions(now time.Time) State {
 				s.why += " · idle since, so the turn ended (likely Esc)"
 			}
 		}
+		// A finished turn is still working while Claude Code runs something in
+		// the background, since no hook fires in between: its registry says
+		// "shell" while a background command runs, and stays "busy" past the end
+		// of the turn while a background agent does (a normal turn end goes idle
+		// within a second; after Esc it can stay busy, so only a turn that ended
+		// with a hook counts).
+		if s.Agent == "claude" && s.Status == "done" && r != nil {
+			if r.Status == "shell" {
+				s.Status, s.Detail = "working", "background"
+				s.why += " · still running something in the background, so working"
+			} else if r.Status == "busy" && hookStatus == "done" && time.Now().Unix()-s.Updated >= 3 {
+				s.Status, s.Detail = "working", "background"
+				s.why += " · still busy after the turn ended (a background agent), so working"
+			}
+		}
 		all = append(all, s)
 	}
 	// Claude sessions started before the hooks were installed: use the registry.
@@ -132,9 +148,12 @@ func Sessions(now time.Time) State {
 		if tracked[e.SessionID] {
 			continue
 		}
-		status := "done"
-		if e.Status == "busy" {
+		status, detail := "done", ""
+		if e.Status == "busy" || e.Status == "shell" {
 			status = "working"
+		}
+		if e.Status == "shell" {
+			detail = "background"
 		}
 		updated := e.StatusUpdatedAt
 		if updated == 0 {
@@ -144,7 +163,7 @@ func Sessions(now time.Time) State {
 		if e.Name != nil {
 			tag = *e.Name
 		}
-		all = append(all, session{Agent: "claude", SessionID: e.SessionID, Cwd: e.Cwd, Status: status,
+		all = append(all, session{Agent: "claude", SessionID: e.SessionID, Cwd: e.Cwd, Status: status, Detail: detail,
 			Updated: int64(updated / 1000), Title: claudeTitle(e.SessionID), tag: tag,
 			why: "no hook events yet (started before Signals was set up) · Claude registry: " + e.Status})
 	}

@@ -460,6 +460,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     var timers: [Timer] = []
     var nextReading: Timer?
     var pending = false
+    var settle: Timer?
     var lastSessions = Date.distantPast
     var appearance: NSKeyValueObservation?
     /// Whether the art was last drawn for a dark menu bar.
@@ -506,8 +507,12 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
 
     /// Hooks fire on every tool call, so refresh at most once a second however
-    /// many events arrive (each refresh runs signals-state).
+    /// many events arrive (each refresh runs signals-state). And look once more
+    /// a few seconds after the last event: Claude Code updates its own session
+    /// record just after its hooks run (when a turn ends with something still
+    /// running in the background, for one), and nothing else would say so.
     func refreshSoon() {
+        lookAgain(in: 3.5)
         guard !pending else { return }
         pending = true
         let wait = max(0.25, 1 - Date().timeIntervalSince(lastSessions))
@@ -524,7 +529,14 @@ final class MenuBar: NSObject, NSMenuDelegate {
                   let s = try? JSONDecoder().decode(SessionState.self, from: data) else { return }
             state = s
             redraw()
+            // No hook fires when background work ends, so keep looking.
+            if s.rows.contains(where: { $0.detail == "background" }) { lookAgain(in: 3) }
         }
+    }
+
+    func lookAgain(in seconds: TimeInterval) {
+        settle?.invalidate()
+        settle = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in Task { @MainActor in self?.refreshSessions() } }
     }
 
     /// fresh: the usage menu was opened, so ask Claude Code for a new plan

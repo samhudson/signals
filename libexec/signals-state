@@ -110,7 +110,12 @@ jq -c -n --argjson reg "$registry" --argjson states "$states" --argjson titles "
 
   # Claude state, corrected for Esc (which fires no hook): a working or waiting
   # turn is done if the transcript records an interrupt after the last hook
-  # event, or if the registry went idle after it. `why` explains each light.
+  # event, or if the registry went idle after it. And a finished turn is still
+  # working while Claude Code runs something in the background, since no hook
+  # fires in between: its registry says "shell" while a background command runs,
+  # and stays "busy" past the end of the turn while a background agent does (a
+  # normal turn end goes idle within a second; after Esc it can stay busy, so
+  # only a turn that ended with a hook counts). `why` explains each light.
   ([ $states[] as $h
      | ($reg | map(select($h.agent == "claude" and .sessionId == $h.session_id)) | first) as $r
      | (($r.statusUpdatedAt // 0) / 1000 | floor) as $rt
@@ -123,13 +128,19 @@ jq -c -n --argjson reg "$registry" --argjson states "$states" --argjson titles "
        then . + {status:"done", updated:$it, detail:"interrupted", why: (.why + " · interrupted at \($it | at), so done")}
        elif .agent == "claude" and (.status == "working" or .status == "waiting") and $r.status == "idle" and $rt > (.updated + 1)
        then . + {status:"done", updated:$rt, why: (.why + " · idle since, so the turn ended (likely Esc)")}
+       else . end
+     | if .agent == "claude" and .status == "done" and $r.status == "shell"
+       then . + {status:"working", detail:"background", why: (.why + " · still running something in the background, so working")}
+       elif .agent == "claude" and $h.status == "done" and $r.status == "busy" and ($now - .updated) >= 3
+       then . + {status:"working", detail:"background", why: (.why + " · still busy after the turn ended (a background agent), so working")}
        else . end ]) as $tracked
   # Claude sessions started before the hooks were installed: use the registry.
   | ($tracked | map(select(.agent == "claude") | .session_id)) as $known
   | ([ $reg[] | select(.sessionId as $s | $known | index($s) | not)
        | {agent:"claude", session_id:.sessionId, cwd:.cwd, tag:(.name // (.sessionId | .[0:6])),
           title:$titles[.sessionId],
-          status:(if .status == "busy" then "working" else "done" end),
+          status:(if .status == "busy" or .status == "shell" then "working" else "done" end),
+          detail:(if .status == "shell" then "background" else null end),
           updated:((.statusUpdatedAt // .startedAt // 0) / 1000 | floor),
           why:"no hook events yet (started before Signals was set up) · Claude registry: \(.status)"} ]) as $untracked
   | ($tracked + $untracked | sort_by((.status | rank), -.updated)) as $all
