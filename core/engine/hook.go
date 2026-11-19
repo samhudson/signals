@@ -94,10 +94,27 @@ func (h Hook) Run() int {
 			state = map[string]any{}
 		}
 	}
+	// Since when the light has been this colour, and what it's doing: the
+	// tool's name only, never its input.
+	since := any(h.Now.Unix())
+	if old, _ := state["status"].(string); old == status && state["since"] != nil {
+		since = state["since"]
+	}
+	tool := field(p, "tool_name", "toolName")
+	if t, ok := p["tool"].(map[string]any); ok && tool == "" {
+		tool = field(t, "name")
+	}
 	state["agent"] = h.Agent
 	state["session_id"] = sid
 	state["status"] = status
 	state["updated"] = h.Now.Unix()
+	state["event"] = event
+	state["since"] = since
+	if tool != "" {
+		state["tool"] = tool
+	} else {
+		delete(state, "tool")
+	}
 	if cwd != "" {
 		state["cwd"] = cwd
 	}

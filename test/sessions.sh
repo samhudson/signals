@@ -74,6 +74,19 @@ echo '{"cwd":"/work/nosid"}' | "$HOOK" copilot userPromptSubmitted
 check "copilot: no session id → one session per folder" 1 "$(ls "$HOME/.signals/sessions" | grep -c '^copilot-dir-')"
 event copilot sessionEnd p1;                      check "copilot: sessionEnd removes state" none "$(state copilot p1)"
 echo '{"session_id":"z"}' | "$HOOK" claude Stop;  check "hook: always exits 0" 0 "$?"
+
+echo "hook: what it's doing, and since when"
+f="$HOME/.signals/sessions/claude-w1.json"
+event claude UserPromptSubmit w1 >/dev/null
+jq '.since = 1000' "$f" > "$f.tmp" && mv "$f.tmp" "$f"     # as if the prompt was long ago
+event claude PostToolUse w1 '{"tool_name":"Bash","tool_input":{"command":"rm -rf secret-dir"}}' >/dev/null
+check "records the hook event" PostToolUse "$(jq -r .event "$f")"
+check "records the tool's name" Bash "$(jq -r .tool "$f")"
+check "never the tool's input" 0 "$(grep -c 'secret-dir' "$f")"
+check "same light: since is kept" 1000 "$(jq -r .since "$f")"
+event claude Stop w1 >/dev/null
+check "light changed: since moves on" 1 "$(jq -r --argjson n "$(date +%s)" 'if (.since - $n | fabs) < 5 then 1 else 0 end' "$f")"
+check "no tool after the turn ends" null "$(jq -r .tool "$f")"
 rm -f "$HOME"/.signals/sessions/*
 
 echo "plugin: rendering"
