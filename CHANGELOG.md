@@ -2,6 +2,16 @@
 
 All notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.5.0] - Unreleased
+
+### Features
+
+- each session's file in ~/.signals/sessions now records the last event, the tool's name (never its input) and when the light last changed
+
+### Fixes
+
+- keep the light red while Claude Code runs a command or an agent in the background after a turn ends, and settle the light a few seconds after the last change
+
 ## [1.4.1] - 2026-11-20
 
 ### Fixes
